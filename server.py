@@ -217,7 +217,7 @@ def ollama_call(system, messages, want_json=False, subj=None):
         "messages": msgs,
         "stream": False,
         "keep_alive": "30m",
-        "options": {"temperature": 0.3, "num_ctx": 2048, "num_predict": 450},
+        "options": {"temperature": 0.3, "num_ctx": 4096, "num_predict": 1536},
     }
     if want_json:
         body["format"] = "json"
