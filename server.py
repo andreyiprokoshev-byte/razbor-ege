@@ -217,13 +217,13 @@ def ollama_call(system, messages, want_json=False, subj=None):
         "messages": msgs,
         "stream": False,
         "keep_alive": "30m",
-        "options": {"temperature": 0.3, "num_ctx": 4096, "num_predict": 1536},
+        "options": {"temperature": 0.3, "num_ctx": 4096, "num_predict": -1},
     }
     if want_json:
         body["format"] = "json"
     res = http_json(url, body, {}, timeout=300)
     text = (res.get("message") or {}).get("content") or ""
-    return {"text": text, "sources": [], "engine": f"ollama:{cfg['ollamaModel']}"}
+    return {"text": text, "sources": [], "engine": f"ollama:{cfg['ollamaModel']}", "done_reason": res.get("done_reason")}
 
 
 def http_json(url, body, headers, timeout=180):
