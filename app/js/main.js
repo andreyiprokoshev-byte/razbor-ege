@@ -138,6 +138,31 @@ function App({ contents }) {
 
 function Overview({ subj, content, onGo }) {
   const state = useStore();
+  const [health, setHealth] = useState(null);
+  const [setupSt, setSetupSt] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/health').then((r) => r.json()).then((d) => { if (alive) { setHealth(d); setSetupSt(d.setup); } }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    if (setupSt?.status !== 'running') return;
+    const id = setInterval(async () => {
+      try {
+        const d = await (await fetch('/api/health')).json();
+        setHealth(d); setSetupSt(d.setup);
+      } catch {}
+    }, 1500);
+    return () => clearInterval(id);
+  }, [setupSt?.status]);
+
+  async function startOllamaSetup() {
+    const r = await (await fetch('/api/ollama/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: state.settings?.ollamaModel || 'gemma3:4b' }) })).json();
+    setSetupSt(r);
+  }
+
   const p = state.progress?.[subj] || {};
   const allLessons = (content.course || []).flatMap((m) => m.lessons || []);
   const doneLessons = allLessons.filter((l) => p.lessons?.[l.id]?.completed).length;
@@ -147,11 +172,28 @@ function Overview({ subj, content, onGo }) {
   const bestMock = mocks.reduce((b, m) => ((m.testScore ?? -1) > (b?.testScore ?? -1) ? m : b), null);
   const chatCount = (state.chats?.[subj] || []).length;
   const unread = unreadUpdatesCount(state);
+  const wantModel = state.settings?.ollamaModel || 'gemma3:4b';
+  const needOllama = (state.settings?.aiProvider || 'ollama') === 'ollama' && health && (!health.ollama?.running || !(health.ollama?.models || []).some((m) => m.startsWith(wantModel)));
 
   return html`
     <div>
       <h1>${content.title}</h1>
       <p class="muted" style="margin-bottom:18px">Полный курс с пониманием, экспресс-повторение, пробники по регламенту ЕГЭ и личный ИИ-куратор.</p>
+
+      ${needOllama && html`
+        <div class="notice warn">
+          <div class="between">
+            <div>
+              <strong>Локальный ИИ (${wantModel}) ещё не установлен на этом компьютере</strong>
+              <div class="small">${setupSt?.status === 'running' ? `${setupSt.stage} (${setupSt.percent}%)` : setupSt?.error || 'Нажми кнопку — приложение само установит Ollama и скачает Gemma 3 (~3,3 ГБ) без терминала.'}</div>
+            </div>
+            <button class="btn btn-primary btn-sm" disabled=${setupSt?.status === 'running'} onClick=${startOllamaSetup}>
+              ${setupSt?.status === 'running' ? `Установка ${setupSt.percent}%…` : 'Установить Gemma в 1 клик'}
+            </button>
+          </div>
+          ${setupSt?.status === 'running' && html`<div class="progress-bar" style="margin-top:8px"><div class="progress-fill" style=${`width:${setupSt.percent}%`}></div></div>`}
+        </div>
+      `}
 
       ${unread > 0 && html`
         <div class="notice warn between">

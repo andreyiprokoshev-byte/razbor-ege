@@ -97,6 +97,87 @@ def ai_settings():
     }
 
 
+_setup_state = {"status": "idle", "stage": "", "percent": 0, "error": ""}
+
+
+def _find_ollama_bin():
+    cands = [
+        shutil.which("ollama"),
+        str(Path.home() / ".local" / "bin" / "ollama"),
+        str(Path.home() / ".local" / "share" / "ollama" / "bin" / "ollama"),
+        str(Path.home() / "AppData" / "Local" / "Programs" / "Ollama" / "ollama.exe"),
+    ]
+    for c in cands:
+        if c and Path(c).is_file():
+            return c
+    return None
+
+
+def _run_ollama_setup(model_name="gemma3:4b"):
+    global _setup_state
+    try:
+        _setup_state = {"status": "running", "stage": "Проверяю Ollama…", "percent": 5, "error": ""}
+        obin = _find_ollama_bin()
+        if not obin:
+            if os.name == "nt":
+                _setup_state = {"status": "running", "stage": "Скачиваю Ollama для Windows…", "percent": 15, "error": ""}
+                inst = Path(tempfile.gettempdir()) / "OllamaSetup.exe"
+                urllib.request.urlretrieve("https://ollama.com/download/OllamaSetup.exe", inst)
+                _setup_state = {"status": "running", "stage": "Устанавливаю Ollama…", "percent": 35, "error": ""}
+                subprocess.run([str(inst), "/VERYSILENT", "/NORESTART"], timeout=300)
+                obin = _find_ollama_bin()
+            else:
+                _setup_state = {"status": "running", "stage": "Скачиваю Ollama для Linux…", "percent": 15, "error": ""}
+                odir = Path.home() / ".local" / "share" / "ollama"
+                bdir = Path.home() / ".local" / "bin"
+                odir.mkdir(parents=True, exist_ok=True)
+                bdir.mkdir(parents=True, exist_ok=True)
+                arc = Path(tempfile.gettempdir()) / "ollama-linux-amd64.tar.zst"
+                urllib.request.urlretrieve("https://github.com/ollama/ollama/releases/latest/download/ollama-linux-amd64.tar.zst", arc)
+                _setup_state = {"status": "running", "stage": "Распаковываю Ollama…", "percent": 35, "error": ""}
+                subprocess.run(["tar", "--zstd", "-xf", str(arc), "-C", str(odir)], check=True, timeout=180)
+                arc.unlink(missing_ok=True)
+                link = bdir / "ollama"
+                if link.exists() or link.is_symlink():
+                    link.unlink()
+                link.symlink_to(odir / "bin" / "ollama")
+                obin = str(link)
+        if not obin:
+            raise RuntimeError("Не удалось установить Ollama автоматически. Установи вручную с https://ollama.com")
+        # Запускаем ollama serve
+        if not ollama_status()["running"]:
+            _setup_state = {"status": "running", "stage": "Запускаю сервер Ollama…", "percent": 42, "error": ""}
+            subprocess.Popen([obin, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(40):
+                if ollama_status()["running"]:
+                    break
+                time.sleep(0.25)
+        # Скачиваем модель через streaming API /api/pull
+        st = ollama_status()
+        if not any(m.startswith(model_name) for m in st["models"]):
+            _setup_state = {"status": "running", "stage": f"Скачиваю модель {model_name} (~3,3 ГБ)…", "percent": 45, "error": ""}
+            cfg = ai_settings()
+            req = urllib.request.Request(
+                cfg["ollamaUrl"] + "/api/pull",
+                data=json.dumps({"name": model_name, "stream": True}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=1800) as resp:
+                for line in resp:
+                    if not line.strip():
+                        continue
+                    try:
+                        ev = json.loads(line.decode())
+                    except Exception:
+                        continue
+                    tot, comp = ev.get("total") or 0, ev.get("completed") or 0
+                    pct = 45 + int(53 * (comp / tot)) if tot > 0 else _setup_state["percent"]
+                    _setup_state = {"status": "running", "stage": f"{model_name}: {ev.get('status', 'загрузка…')}", "percent": min(98, pct), "error": ""}
+        _setup_state = {"status": "done", "stage": f"Готово! {model_name} установлена и запущена.", "percent": 100, "error": ""}
+    except Exception as e:
+        _setup_state = {"status": "error", "stage": "Ошибка установки", "percent": 0, "error": str(e)}
+
+
 def ollama_status():
     cfg = ai_settings()
     try:
@@ -285,7 +366,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             return self._send(200, kv_get_all())
         if path == "/api/health":
-            return self._send(200, {"ok": True, "gpp": bool(shutil.which("g++")), "python": sys.version.split()[0], "ollama": ollama_status()})
+            return self._send(200, {"ok": True, "gpp": bool(shutil.which("g++")), "python": sys.version.split()[0], "ollama": ollama_status(), "setup": _setup_state})
+        if path == "/api/ollama/setup-status":
+            return self._send(200, _setup_state)
         if path == "/" or not Path(path).suffix:
             path = "/index.html"
         f = (APP / path.lstrip("/")).resolve()
@@ -307,6 +390,11 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         try:
             body = self._body()
+            if path == "/api/ollama/setup":
+                if _setup_state.get("status") != "running":
+                    model = body.get("model") or ai_settings()["ollamaModel"]
+                    threading.Thread(target=_run_ollama_setup, args=(model,), daemon=True).start()
+                return self._send(200, _setup_state)
             if path == "/api/ai":
                 res = ai_call(body.get("system") or "", body.get("messages") or [], bool(body.get("search")), bool(body.get("json")), body.get("subj"))
                 return self._send(200, res)
