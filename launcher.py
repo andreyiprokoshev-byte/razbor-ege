@@ -52,7 +52,23 @@ def open_app():
     webbrowser.open(URL)
 
 
+def ensure_ollama():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=1) as r:
+            if r.status == 200:
+                return
+    except Exception:
+        pass
+    ollama = shutil.which("ollama") or str(Path.home() / ".local" / "bin" / "ollama")
+    if ollama and Path(ollama).exists():
+        try:
+            subprocess.Popen([ollama, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+
 def main():
+    ensure_ollama()
     if server_up():
         open_app()
         return
