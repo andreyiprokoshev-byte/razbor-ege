@@ -2,6 +2,7 @@
 import { html, render, useState, useEffect, download } from './lib.js';
 import { loadState, useStore, update, saveStatus, flushAll } from './store.js';
 import { CourseView, ExpressView } from './course.js';
+import { HomeworkView } from './homework.js';
 import { CuratorView } from './curator.js';
 import { MockView } from './mock.js';
 import { InfoWorkbench } from './ide.js';
@@ -31,11 +32,28 @@ async function loadContent(subj) {
 
 function App({ contents }) {
   const state = useStore();
-  const [subj, setSubj] = useState('math');
-  const [tab, setTab] = useState('overview');
+  const [nav, setNav] = useState({ stack: [{ subj: 'math', tab: 'overview', lessonId: null }], idx: 0 });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState('');
   const [incomingIdeTask, setIncomingIdeTask] = useState(null);
+
+  const cur = nav.stack[nav.idx] || { subj: 'math', tab: 'overview', lessonId: null };
+  const { subj, tab, lessonId } = cur;
+  const canBack = nav.idx > 0;
+  const canFwd = nav.idx < nav.stack.length - 1;
+
+  function go(patch) {
+    setNav((n) => {
+      const base = n.stack[n.idx];
+      const next = { ...base, ...patch };
+      if (next.subj === base.subj && next.tab === base.tab && next.lessonId === base.lessonId) return n;
+      const sliced = n.stack.slice(0, n.idx + 1);
+      return { stack: [...sliced, next].slice(-40), idx: Math.min(sliced.length, 39) };
+    });
+  }
+
+  function goBack() { setNav((n) => (n.idx > 0 ? { ...n, idx: n.idx - 1 } : n)); }
+  function goFwd() { setNav((n) => (n.idx < n.stack.length - 1 ? { ...n, idx: n.idx + 1 } : n)); }
 
   useEffect(() => { document.body.dataset.subj = subj; }, [subj]);
 
@@ -43,28 +61,33 @@ function App({ contents }) {
   const unread = unreadUpdatesCount(state);
 
   function switchSubj(id) {
-    setSubj(id);
-    if ((tab === 'ide' && id !== 'info') || (tab === 'essay' && id !== 'rus')) setTab('overview');
+    let nextTab = tab;
+    if ((tab === 'ide' && id !== 'info') || (tab === 'essay' && id !== 'rus')) nextTab = 'overview';
+    go({ subj: id, tab: nextTab, lessonId: null });
+  }
+
+  function setTab(nextTab) {
+    go({ tab: nextTab, ...(nextTab !== 'course' ? {} : {}) });
   }
 
   function askCurator(prompt) {
     setPendingPrompt(prompt);
-    setTab('curator');
+    go({ tab: 'curator' });
   }
 
   function openInIde(item) {
-    setSubj('info');
     setIncomingIdeTask(item);
-    setTab('ide');
+    go({ subj: 'info', tab: 'ide' });
   }
 
   const navItems = [
     { id: 'overview', label: 'Обзор' },
     { id: 'course', label: 'Основной курс' },
+    { id: 'homework', label: 'Практика и ДЗ' },
     { id: 'express', label: 'Экспресс-повторение' },
     { id: 'mock', label: 'Пробник (ЕГЭ)' },
-    ...(subj === 'info' ? [{ id: 'ide', label: 'Среда: IDE / Calc / КуМир' }] : []),
-    ...(subj === 'rus' ? [{ id: 'essay', label: 'Сочинение №27' }] : []),
+    ...(subj === 'info' ? [{ id: 'ide', label: 'Среда: IDE / Calc / КуМир', accent: true }] : []),
+    ...(subj === 'rus' ? [{ id: 'essay', label: 'Сочинение №27', accent: true }] : []),
     { id: 'curator', label: 'ИИ-куратор' },
   ];
 
@@ -73,6 +96,11 @@ function App({ contents }) {
   return html`
     <div>
       <header class="topbar">
+        <div class="row" style="gap:4px">
+          <button class="btn btn-sm" disabled=${!canBack} onClick=${goBack} title="Назад">←</button>
+          <button class="btn btn-sm" disabled=${!canFwd} onClick=${goFwd} title="Вперёд">→</button>
+        </div>
+
         <div class="brand" onClick=${() => setTab('overview')}>
           <span class="brand-mark">Р</span>
           <span class="brand-name">Разбор</span>
@@ -86,6 +114,13 @@ function App({ contents }) {
             </button>
           `)}
         </nav>
+
+        ${subj === 'info' && tab !== 'ide' && html`
+          <button class="btn btn-sm btn-primary" onClick=${() => setTab('ide')}>Открыть среду (IDE / Calc / КуМир)</button>
+        `}
+        ${subj === 'rus' && tab !== 'essay' && html`
+          <button class="btn btn-sm btn-primary" onClick=${() => setTab('essay')}>Сочинение №27</button>
+        `}
 
         <div class="topbar-right">
           <span class=${'save-dot ' + saveStatus}>
@@ -101,7 +136,9 @@ function App({ contents }) {
       <div class="shell">
         <aside class="sidebar">
           ${navItems.map((it) => html`
-            <button key=${it.id} class=${'nav-btn ' + (tab === it.id ? 'active' : '')} onClick=${() => setTab(it.id)}>
+            <button key=${it.id} class=${'nav-btn ' + (tab === it.id ? 'active' : '')}
+              style=${it.accent && tab !== it.id ? 'border:1px solid var(--accent);color:var(--accent);font-weight:600;margin:4px 0' : ''}
+              onClick=${() => setTab(it.id)}>
               <span>${it.label}</span>
             </button>
           `)}
@@ -121,10 +158,11 @@ function App({ contents }) {
 
         <main class=${'main ' + (isWide ? 'wide' : '')}>
           ${tab === 'overview' && html`<${Overview} subj=${subj} content=${content} onGo=${setTab} />`}
-          ${tab === 'course' && html`<${CourseView} subj=${subj} content=${content} onAskCurator=${askCurator} onOpenInIde=${openInIde} />`}
+          ${tab === 'course' && html`<${CourseView} subj=${subj} content=${content} lessonId=${lessonId} onLessonChange=${(id) => go({ tab: 'course', lessonId: id })} onAskCurator=${askCurator} onOpenInIde=${openInIde} />`}
+          ${tab === 'homework' && html`<${HomeworkView} subj=${subj} content=${content} onOpenInIde=${openInIde} onAskCurator=${askCurator} />`}
           ${tab === 'express' && html`<${ExpressView} subj=${subj} content=${content} onAskCurator=${askCurator} />`}
           ${tab === 'mock' && html`<${MockView} subj=${subj} content=${content} onOpenInIde=${openInIde} onAskCurator=${askCurator} />`}
-          ${tab === 'ide' && html`<${InfoWorkbench} incomingTask=${incomingIdeTask} onConsumedTask=${() => setIncomingIdeTask(null)} onAskCurator=${askCurator} />`}
+          ${tab === 'ide' && html`<${InfoWorkbench} incomingTask=${incomingIdeTask} onConsumedTask=${() => setIncomingIdeTask(null)} onAskCurator=${askCurator} canGoBack=${canBack} onBack=${goBack} />`}
           ${tab === 'essay' && html`<${EssayStudioView} content=${content} />`}
           ${tab === 'curator' && html`<${CuratorView} subj=${subj} content=${content} pendingPrompt=${pendingPrompt} clearPending=${() => setPendingPrompt('')} onOpenSettings=${() => setSettingsOpen(true)} />`}
           ${tab === 'updates' && html`<${UpdatesView} contents=${contents} />`}
@@ -213,10 +251,10 @@ function Overview({ subj, content, onGo }) {
         </div>
 
         <div class="card">
-          <div class="small muted">Экспресс-повторение</div>
-          <div style="font-size:26px;font-weight:700;margin:4px 0">${knownExpress} / ${(content.express || []).length}</div>
-          <div class="small muted">карточек отмечено как «знаю»</div>
-          <button class="btn btn-sm" style="margin-top:14px" onClick=${() => onGo('express')}>Открыть экспресс</button>
+          <div class="small muted">Практика и ДЗ</div>
+          <div style="font-size:26px;font-weight:700;margin:4px 0">${(state.homeworks || []).filter((h) => h.subj === subj).length} ДЗ</div>
+          <div class="small muted">тренажёр по всем номерам ЕГЭ</div>
+          <button class="btn btn-sm btn-primary" style="margin-top:14px" onClick=${() => onGo('homework')}>Открыть ДЗ и практику</button>
         </div>
 
         <div class="card">

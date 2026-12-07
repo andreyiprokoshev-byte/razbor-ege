@@ -194,7 +194,13 @@ function ActiveMock({ mock, content, onOpenInIde }) {
             <span class="small muted" style="margin-left:8px">${taskMeta.title} · до ${taskMeta.max} б.</span>
           </div>
           ${mock.subj === 'info' && item && html`
-            <button class="btn btn-sm" onClick=${() => onOpenInIde(item)}>Открыть в среде (IDE / Таблицы)</button>
+            <button class="btn btn-sm btn-primary" onClick=${() => onOpenInIde({
+              ...item,
+              isMock: true,
+              taskLabel: `Пробник · №${curN}`,
+              currentAnswer: mock.answers?.[curN] || '',
+              onSaveMock: (val) => setAns(curN, val),
+            })}>Открыть в среде (IDE / Таблицы)</button>
           `}
         </div>
 

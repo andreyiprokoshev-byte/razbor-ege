@@ -5,9 +5,11 @@ import { checkAnswer, materialize } from './check.js';
 
 const LEVEL_NAMES = { 1: 'База', 2: 'Уверенный старт', 3: 'Основной уровень', 4: 'Повышенный', 5: 'Высокий (2 часть)' };
 
-export function CourseView({ subj, content, onAskCurator, onOpenInIde }) {
+export function CourseView({ subj, content, lessonId, onLessonChange, onAskCurator, onOpenInIde }) {
   const state = useStore();
-  const [lessonId, setLessonId] = useState(null);
+  const [localLessonId, setLocalLessonId] = useState(null);
+  const curLessonId = onLessonChange ? lessonId : localLessonId;
+  const setLessonId = onLessonChange || setLocalLessonId;
   const lessonsMap = new Map();
   const flatLessons = [];
   for (const m of content.course || []) {
@@ -19,9 +21,9 @@ export function CourseView({ subj, content, onAskCurator, onOpenInIde }) {
   const prog = state.progress?.[subj]?.lessons || {};
   const patches = (state.updates?.items || []).filter((u) => u.subject === subj && u.patchNote);
 
-  if (lessonId && lessonsMap.has(lessonId)) {
-    const { lesson, module: mod } = lessonsMap.get(lessonId);
-    const idx = flatLessons.findIndex((x) => x.id === lessonId);
+  if (curLessonId && lessonsMap.has(curLessonId)) {
+    const { lesson, module: mod } = lessonsMap.get(curLessonId);
+    const idx = flatLessons.findIndex((x) => x.id === curLessonId);
     return html`<${LessonView}
       subj=${subj} lesson=${lesson} mod=${mod}
       prev=${flatLessons[idx - 1]} next=${flatLessons[idx + 1]}
@@ -104,11 +106,13 @@ function LessonView({ subj, lesson, mod, prev, next, patches, onBack, onSelect, 
 
   const items = (lesson.practice || []).map((it) => materialize(it, seed));
 
-  function submit(item) {
-    const val = inputs[item.id] ?? '';
+  function submit(item, overrideVal) {
+    const val = overrideVal !== undefined ? overrideVal : (inputs[item.id] ?? '');
+    if (overrideVal !== undefined) setInputs((s) => ({ ...s, [item.id]: overrideVal }));
     const res = checkAnswer(item, val);
     recordAttempt(subj, lesson.id, item.baseId || item.id, lesson.tasks, val, res);
     if (!res.correct) setShownSol((s) => ({ ...s, [item.id]: true }));
+    return res;
   }
 
   function toggleDone() {
@@ -120,6 +124,11 @@ function LessonView({ subj, lesson, mod, prev, next, patches, onBack, onSelect, 
       <div class="between" style="margin-bottom:14px">
         <button class="btn btn-sm" onClick=${onBack}>← Все модули</button>
         <div class="row">
+          ${items.length > 0 && html`
+            <button class="btn btn-sm" onClick=${() => document.getElementById('lesson-practice')?.scrollIntoView({ behavior: 'smooth' })}>
+              К практике (${items.length}) ↓
+            </button>
+          `}
           <button class="btn btn-sm" onClick=${() => onAskCurator(`Я сейчас прохожу урок «${lesson.title}» (${mod.title}). Объясни подробнее:`)}>
             Спросить куратора
           </button>
@@ -171,7 +180,7 @@ function LessonView({ subj, lesson, mod, prev, next, patches, onBack, onSelect, 
       `}
 
       ${items.length > 0 && html`
-        <div class="card">
+        <div class="card" id="lesson-practice">
           <div class="between" style="margin-bottom:12px">
             <h3 style="margin:0">Практика (${items.length} ${plural(items.length, 'задача', 'задачи', 'задач')})</h3>
             ${(lesson.practice || []).some((x) => typeof x.gen === 'function') && html`
@@ -193,7 +202,12 @@ function LessonView({ subj, lesson, mod, prev, next, patches, onBack, onSelect, 
                   <div class="row">
                     ${prevRec && html`<span class=${'badge ' + (prevRec.correct ? 'ok' : 'err')}>${prevRec.correct ? 'Верно' : 'Есть ошибка'}</span>`}
                     ${subj === 'info' && onOpenInIde && html`
-                      <button class="btn btn-sm btn-ghost" onClick=${() => onOpenInIde(item)}>В среду</button>
+                      <button class="btn btn-sm btn-primary" onClick=${() => onOpenInIde({
+                        ...item,
+                        taskLabel: `${lesson.title} · Задача ${idx + 1}`,
+                        currentAnswer: inputs[item.id] ?? prevRec?.answer ?? '',
+                        onCheck: (val) => submit(item, val),
+                      })}>Открыть в среде (IDE / Таблицы)</button>
                     `}
                     <button class="btn btn-sm btn-ghost" onClick=${() => onAskCurator(`Помоги разобраться с задачей из урока «${lesson.title}»:\n\n${item.q}`)}>
                       Непонятно?

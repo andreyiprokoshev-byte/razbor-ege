@@ -17,6 +17,7 @@ const DEFAULTS = {
   progress: { math: {}, info: {}, rus: {} },
   chats: { math: [], info: [], rus: [] },
   mocks: [],
+  homeworks: [],
   updates: { lastCheck: 0, items: [], seen: [] },
   ide: { files: null, active: null, lang: 'python' },
   sheets: { book: null },

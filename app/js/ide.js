@@ -2,6 +2,7 @@
 import { html, useState, useRef, Md } from './lib.js';
 import { useStore, update } from './store.js';
 import { analyzeCode } from './ai.js';
+import { checkAnswer } from './check.js';
 import { SheetsView } from './sheets.js';
 import { KumirView } from './kumir.js';
 
@@ -23,11 +24,14 @@ int main() {
   'data.txt': `10 20 30\n40 50 60\n`,
 };
 
-export function InfoWorkbench({ incomingTask, onConsumedTask, onAskCurator }) {
+export function InfoWorkbench({ incomingTask, onConsumedTask, onAskCurator, canGoBack, onBack }) {
   const state = useStore();
   const [tool, setTool] = useState('ide');
   const [incomingBook, setIncomingBook] = useState(null);
-  const [taskContext, setTaskContext] = useState('');
+  const [activeTask, setActiveTask] = useState(null);
+  const [ansVal, setAnsVal] = useState('');
+  const [ansRes, setAnsRes] = useState(null);
+  const [ansSaved, setAnsSaved] = useState(false);
 
   const ide = state.ide?.files ? state.ide : { files: { ...DEFAULT_FILES }, active: 'main.py', lang: 'python' };
   const [stdin, setStdin] = useState('');
@@ -39,7 +43,10 @@ export function InfoWorkbench({ incomingTask, onConsumedTask, onAskCurator }) {
   const gutterRef = useRef(null);
 
   if (incomingTask) {
-    setTaskContext(incomingTask.q || '');
+    setActiveTask(incomingTask);
+    setAnsVal(incomingTask.currentAnswer ?? '');
+    setAnsRes(null);
+    setAnsSaved(false);
     const files = incomingTask.files || [];
     const sheetFile = files.find((f) => f.sheets);
     if (sheetFile) {
@@ -54,6 +61,23 @@ export function InfoWorkbench({ incomingTask, onConsumedTask, onAskCurator }) {
       setTool('ide');
     }
     onConsumedTask?.();
+  }
+
+  const taskContext = activeTask?.q || '';
+
+  function submitIdeAnswer() {
+    if (!activeTask) return;
+    if (activeTask.isMock && activeTask.onSaveMock) {
+      activeTask.onSaveMock(ansVal);
+      setAnsSaved(true);
+      return;
+    }
+    if (activeTask.onCheck) {
+      const r = activeTask.onCheck(ansVal);
+      setAnsRes(r || checkAnswer(activeTask, ansVal));
+    } else if (activeTask.answer !== undefined) {
+      setAnsRes(checkAnswer(activeTask, ansVal));
+    }
   }
 
   const files = ide.files || DEFAULT_FILES;
@@ -141,20 +165,41 @@ export function InfoWorkbench({ incomingTask, onConsumedTask, onAskCurator }) {
   return html`
     <div>
       <div class="between" style="margin-bottom:12px">
-        <div class="subj-tabs">
-          <button class=${'subj-tab ' + (tool === 'ide' ? 'active' : '')} onClick=${() => setTool('ide')}>IDE (Python / C++)</button>
-          <button class=${'subj-tab ' + (tool === 'sheets' ? 'active' : '')} onClick=${() => setTool('sheets')}>Таблицы (Calc / Excel)</button>
-          <button class=${'subj-tab ' + (tool === 'kumir' ? 'active' : '')} onClick=${() => setTool('kumir')}>КуМир (Черепаха)</button>
+        <div class="row">
+          ${canGoBack && html`<button class="btn btn-sm" onClick=${onBack}>← Вернуться назад</button>`}
+          <div class="subj-tabs">
+            <button class=${'subj-tab ' + (tool === 'ide' ? 'active' : '')} onClick=${() => setTool('ide')}>IDE (Python / C++)</button>
+            <button class=${'subj-tab ' + (tool === 'sheets' ? 'active' : '')} onClick=${() => setTool('sheets')}>Таблицы (Calc / Excel)</button>
+            <button class=${'subj-tab ' + (tool === 'kumir' ? 'active' : '')} onClick=${() => setTool('kumir')}>КуМир (Черепаха)</button>
+          </div>
         </div>
-        ${taskContext && html`
-          <button class="btn btn-sm btn-ghost" onClick=${() => setTaskContext('')}>Скрыть условие задачи</button>
+        ${activeTask && html`
+          <button class="btn btn-sm btn-ghost" onClick=${() => { setActiveTask(null); setAnsRes(null); }}>Скрыть задачу</button>
         `}
       </div>
 
-      ${taskContext && html`
+      ${activeTask && html`
         <div class="card" style="margin-bottom:12px;padding:12px 16px">
-          <div class="small muted" style="margin-bottom:4px">Условие открытой задачи:</div>
-          <${Md} src=${taskContext} />
+          <div class="between" style="margin-bottom:6px">
+            <div class="row">
+              <span class="badge accent">${activeTask.taskLabel || 'Открытая задача'}</span>
+              ${ansRes && html`<span class=${'badge ' + (ansRes.correct ? 'ok' : 'err')}>${ansRes.correct ? 'Верно!' : 'Ошибка — проверь решение'}</span>`}
+              ${ansSaved && html`<span class="badge ok">Ответ сохранён в пробник ✓</span>`}
+            </div>
+            <div class="row">
+              <input class="input mono" style="width:210px;padding:5px 9px;font-size:13.5px"
+                placeholder=${activeTask.scoring === 'pairs' ? 'Два числа через пробел' : 'Введи ответ здесь…'}
+                value=${ansVal} onInput=${(e) => { setAnsVal(e.target.value); setAnsSaved(false); }}
+                onKeyDown=${(e) => { if (e.key === 'Enter') submitIdeAnswer(); }} />
+              <button class="btn btn-primary btn-sm" onClick=${submitIdeAnswer}>
+                ${activeTask.isMock ? 'Сохранить в пробник' : 'Проверить ответ'}
+              </button>
+            </div>
+          </div>
+          <details open>
+            <summary class="small muted" style="cursor:pointer">Условие задачи (нажми, чтобы свернуть/развернуть)</summary>
+            <div style="margin-top:8px"><${Md} src=${activeTask.q} /></div>
+          </details>
         </div>
       `}
 
