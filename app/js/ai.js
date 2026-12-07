@@ -34,8 +34,8 @@ async function postJson(url, body) {
   return data;
 }
 
-export async function callAI({ system, messages, search = false, json = false }) {
-  return postJson('/api/ai', { system, messages, search, json });
+export async function callAI({ system, messages, search = false, json = false, subj = null }) {
+  return postJson('/api/ai', { system, messages, search, json, subj });
 }
 
 const CURATOR_PROMPTS = {
@@ -58,7 +58,7 @@ export async function askCurator(subj, messages) {
     return postJson('/api/local/curator', { subj, messages });
   }
   try {
-    return await callAI({ system: CURATOR_PROMPTS[subj] || CURATOR_PROMPTS.math, messages });
+    return await callAI({ system: CURATOR_PROMPTS[subj] || CURATOR_PROMPTS.math, messages, subj });
   } catch (e) {
     const fb = await postJson('/api/local/curator', { subj, messages });
     fb.text = `> *Локальный ИИ (Ollama) сейчас недоступен (${e.message}), отвечаю из базы знаний:*\n\n` + fb.text;

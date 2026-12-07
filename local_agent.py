@@ -517,6 +517,55 @@ def _load_kb():
     return kb
 
 
+def retrieve_context(subj: str, messages: list, limit_chars: int = 1800) -> str:
+    """Возвращает проверенный фрагмент теории из базы ЕГЭ для RAG-подсказки локальной LLM."""
+    last_q = ""
+    for m in reversed(messages or []):
+        if m.get("role") == "user":
+            last_q = m.get("text") or ""
+            break
+    if not last_q:
+        return ""
+    q_low = last_q.lower()
+    kb = _load_kb().get(subj, [])
+    q_nums = {int(x) for x in re.findall(r"(?:№|номер\w*|задани\w*)\s*(\d{1,2})", q_low)}
+    if not q_nums:
+        q_nums = {int(x) for x in re.findall(r"\b([1-9]|1\d|2[0-7])\b", q_low)}
+    q_words = [w[:5] for w in re.findall(r"[а-яёa-z]{2,}", q_low) if len(w) >= 4 or w in {"нн", "не", "ни", "одз", "ip", "дп"}]
+    stop_q = {"объясни", "помоги", "расскажи", "подробнее", "почему", "задачу", "задание", "просто", "сделать", "решать", "решить", "зубрёж", "зубреж", "различ", "вместо", "можно", "нужно"}
+    q_words = [w for w in q_words if not any(w.startswith(st[:5]) for st in stop_q)]
+
+    scored = []
+    for entry in kb:
+        score = 0
+        t_low = entry["title"].lower()
+        b_low = entry["body"].lower()
+        for n in q_nums:
+            if n in entry.get("title_nums", []):
+                score += 25
+            elif n in entry["nums"]:
+                score += 18 if len(entry["nums"]) == 1 else 6
+        for w in q_words:
+            if len(w) <= 3:
+                pat = rf"(?<![а-яёa-z]){re.escape(w)}(?![а-яёa-z])"
+                if re.search(pat, t_low):
+                    score += 12
+                elif re.search(pat, b_low):
+                    score += 3
+            else:
+                if w in t_low:
+                    score += 6
+                elif w in b_low:
+                    score += 2
+        if score > 0:
+            scored.append((score, entry))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    if not scored:
+        return ""
+    top = scored[0][1]
+    return f"Тема: {top['title']}\n{top['body'][:limit_chars]}"
+
+
 def curator_local(subj: str, messages: list) -> dict:
     last_q = ""
     for m in reversed(messages or []):

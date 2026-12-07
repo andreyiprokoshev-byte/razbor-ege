@@ -108,12 +108,22 @@ def ollama_status():
         return {"running": False, "models": [], "activeModel": cfg["ollamaModel"]}
 
 
-def ollama_call(system, messages, want_json=False):
+def ollama_call(system, messages, want_json=False, subj=None):
     cfg = ai_settings()
     url = cfg["ollamaUrl"] + "/api/chat"
+    # RAG: если передан предмет, подкладываем в system проверенную справку ФИПИ из нашей базы знаний,
+    # чтобы локальная модель 4B никогда не путала номера заданий ЕГЭ и критерии.
+    rag_note = ""
+    if subj and not want_json:
+        rag = local_agent.retrieve_context(subj, messages)
+        if rag:
+            rag_note = (
+                "\n\n=== ПРОВЕРЕННАЯ СПРАВКА ИЗ БАЗЫ ЕГЭ 2026–2027 (опирайся строго на неё, не выдумывай другой номер!) ===\n"
+                + rag
+            )
     msgs = []
-    if system:
-        msgs.append({"role": "system", "content": system})
+    if system or rag_note:
+        msgs.append({"role": "system", "content": (system or "") + rag_note})
     for m in messages:
         role = "assistant" if m.get("role") == "model" else "user"
         msg = {"role": role, "content": m.get("text") or ""}
@@ -125,7 +135,7 @@ def ollama_call(system, messages, want_json=False):
         "model": cfg["ollamaModel"],
         "messages": msgs,
         "stream": False,
-        "options": {"temperature": 0.35, "num_ctx": 8192},
+        "options": {"temperature": 0.3, "num_ctx": 4096},
     }
     if want_json:
         body["format"] = "json"
@@ -146,11 +156,11 @@ def http_json(url, body, headers, timeout=180):
         raise AIError(f"Нет связи с ИИ-сервисом: {e.reason}")
 
 
-def ai_call(system, messages, search=False, want_json=False):
+def ai_call(system, messages, search=False, want_json=False, subj=None):
     """messages: [{role: 'user'|'model', text: str, images: [{mime, data(base64)}]}]"""
     cfg = ai_settings()
     if cfg["provider"] == "ollama" or (not cfg["key"] and cfg["provider"] != "local"):
-        return ollama_call(system, messages, want_json=want_json)
+        return ollama_call(system, messages, want_json=want_json, subj=subj)
     if not cfg["key"]:
         raise AIError("Не задан ключ ИИ. Открой «Настройки» и выбери Ollama или вставь API-ключ.")
     if cfg["provider"] == "gemini":
@@ -297,7 +307,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self._body()
             if path == "/api/ai":
-                res = ai_call(body.get("system") or "", body.get("messages") or [], bool(body.get("search")), bool(body.get("json")))
+                res = ai_call(body.get("system") or "", body.get("messages") or [], bool(body.get("search")), bool(body.get("json")), body.get("subj"))
                 return self._send(200, res)
             if path == "/api/local/analyze":
                 return self._send(200, local_agent.analyze_code_local(
