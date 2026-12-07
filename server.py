@@ -115,10 +115,10 @@ def ollama_call(system, messages, want_json=False, subj=None):
     # чтобы локальная модель 4B никогда не путала номера заданий ЕГЭ и критерии.
     rag_note = ""
     if subj and not want_json:
-        rag = local_agent.retrieve_context(subj, messages)
+        rag = local_agent.retrieve_context(subj, messages, limit_chars=900)
         if rag:
             rag_note = (
-                "\n\n=== ПРОВЕРЕННАЯ СПРАВКА ИЗ БАЗЫ ЕГЭ 2026–2027 (опирайся строго на неё, не выдумывай другой номер!) ===\n"
+                "\n\n=== СПРАВКА ЕГЭ 2026–2027 (опирайся строго на неё) ===\n"
                 + rag
             )
     msgs = []
@@ -135,7 +135,8 @@ def ollama_call(system, messages, want_json=False, subj=None):
         "model": cfg["ollamaModel"],
         "messages": msgs,
         "stream": False,
-        "options": {"temperature": 0.3, "num_ctx": 4096},
+        "keep_alive": "30m",
+        "options": {"temperature": 0.3, "num_ctx": 2048, "num_predict": 450},
     }
     if want_json:
         body["format"] = "json"
