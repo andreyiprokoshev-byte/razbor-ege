@@ -459,6 +459,30 @@ def grade_math_local(task_num: int, item: dict, text_solution: str = "", has_ima
 _KB_CACHE = None
 
 
+def _read_template_literal(raw: str, start_backtick: int) -> str:
+    """Корректно читает JS-шаблонную строку `...` с учётом экранированных \\`."""
+    out = []
+    i = start_backtick + 1
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = raw[i + 1]
+            if nxt in ("`", "$", "\\"):
+                out.append(nxt)
+            elif nxt == "n":
+                out.append("\n")
+            else:
+                out.append("\\" + nxt)
+            i += 2
+            continue
+        if ch == "`":
+            break
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _load_kb():
     global _KB_CACHE
     if _KB_CACHE is not None:
@@ -472,17 +496,23 @@ def _load_kb():
             if f.name.startswith("bank_") or f.name in ("helpers.js", "utils.js", "index.js"):
                 continue
             raw = f.read_text(encoding="utf-8", errors="ignore")
-            # вытаскиваем блоки уроков / экспресс-карточек по title + theory/md + pitfalls
-            for m in re.finditer(r"title:\s*['\"`]([^'\"`]+)['\"`][\s\S]{0,120}?(?:theory|md):\s*`([\s\S]*?)`", raw):
-                title, body = m.group(1), m.group(2)
-                body = body.replace("\\\\", "\\").replace("\\`", "`").replace("\\$", "$")
-                nums = [int(x) for x in re.findall(r"\b(\d{1,2})\b", title)]
-                # дополнительно ищем поле tasks: [1, 2] рядом с title
-                ctx = raw[m.start():m.start() + 260]
-                tm = re.search(r"tasks:\s*\[([0-9,\s]+)\]", ctx)
-                if tm:
-                    nums.extend(int(x) for x in re.findall(r"\d+", tm.group(1)))
-                kb[subj].append({"title": title, "body": body, "nums": list(set(nums)), "src": f.name})
+            for m in re.finditer(r"title:\s*['\"`]([^'\"`]+)['\"`]", raw):
+                title = m.group(1)
+                window = raw[m.end():m.end() + 400]
+                bm = re.search(r"(?:theory|md):\s*`", window)
+                if not bm:
+                    continue
+                body = _read_template_literal(raw, m.end() + bm.end() - 1)
+                title_nums = [int(x) for x in re.findall(r"(?:№\s*|номер\s*)(\d{1,2})", title, flags=re.I)]
+                tm = re.search(r"tasks:\s*\[([0-9,\s]+)\]", window[:bm.start()])
+                task_nums = [int(x) for x in re.findall(r"\d+", tm.group(1))] if tm else []
+                kb[subj].append({
+                    "title": title,
+                    "body": body,
+                    "title_nums": list(set(title_nums)),
+                    "nums": list(set(title_nums + task_nums)),
+                    "src": f.name,
+                })
     _KB_CACHE = kb
     return kb
 
@@ -523,8 +553,11 @@ def curator_local(subj: str, messages: list) -> dict:
         t_low = entry["title"].lower()
         b_low = entry["body"].lower()
         for n in q_nums:
-            if n in entry["nums"] or f"№{n}" in t_low:
-                score += 12
+            if n in entry.get("title_nums", []):
+                score += 25
+            elif n in entry["nums"]:
+                # Урок строго про этот 1 номер важнее обзорного урока на 6 номеров
+                score += 18 if len(entry["nums"]) == 1 else 6
         for w in q_words:
             if len(w) <= 3:
                 pat = rf"(?<![а-яёa-z]){re.escape(w)}(?![а-яёa-z])"

@@ -245,13 +245,27 @@ function SettingsModal({ onClose }) {
 
         <div style="display:flex;flex-direction:column;gap:12px">
           <div>
-            <label class="label">Режим проверки и ИИ-куратора</label>
-            <select class="select" value=${s.aiProvider || 'local'} onChange=${(e) => patch({ aiProvider: e.target.value })}>
-              <option value="local">Встроенный локальный агент (работает без API-ключей)</option>
-              <option value="gemini">Google Gemini API (облачный ИИ + фото бланков + веб-поиск)</option>
-              <option value="openai">OpenAI-совместимый API (OpenAI / OpenRouter / локальный LLM)</option>
+            <label class="label">Режим ИИ-агента и проверки</label>
+            <select class="select" value=${s.aiProvider || 'ollama'} onChange=${(e) => patch({ aiProvider: e.target.value })}>
+              <option value="ollama">Локальный ИИ (Ollama · gemma3:4b — текст и фото, без API-ключей)</option>
+              <option value="local">Быстрый офлайн-анализатор без нейросети (мгновенно)</option>
+              <option value="gemini">Google Gemini API (облачный ИИ + веб-поиск ФИПИ)</option>
+              <option value="openai">OpenAI-совместимый API</option>
             </select>
           </div>
+
+          ${(s.aiProvider || 'ollama') === 'ollama' && html`
+            <div class="grid-2">
+              <div>
+                <label class="label">Модель Ollama</label>
+                <input class="input mono" value=${s.ollamaModel || 'gemma3:4b'} onInput=${(e) => patch({ ollamaModel: e.target.value })} />
+              </div>
+              <div>
+                <label class="label">Адрес Ollama</label>
+                <input class="input mono" value=${s.ollamaUrl || 'http://127.0.0.1:11434'} onInput=${(e) => patch({ ollamaUrl: e.target.value })} />
+              </div>
+            </div>
+          `}
 
           <div>
             <label class="label">API-ключ (хранится только локально в data/razbor.sqlite3)</label>

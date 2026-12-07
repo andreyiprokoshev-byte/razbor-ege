@@ -88,11 +88,50 @@ class AIError(Exception):
 def ai_settings():
     s = kv_get("settings", {}) or {}
     return {
-        "provider": s.get("aiProvider") or "gemini",
+        "provider": s.get("aiProvider") or "ollama",
         "key": s.get("aiKey") or os.environ.get("GEMINI_API_KEY") or os.environ.get("OPENAI_API_KEY") or "",
         "model": s.get("aiModel") or "gemini-flash-latest",
+        "ollamaUrl": (s.get("ollamaUrl") or os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").rstrip("/"),
+        "ollamaModel": s.get("ollamaModel") or "gemma3:4b",
         "base": (s.get("aiBaseUrl") or "https://api.openai.com/v1").rstrip("/"),
     }
+
+
+def ollama_status():
+    cfg = ai_settings()
+    try:
+        with urllib.request.urlopen(cfg["ollamaUrl"] + "/api/tags", timeout=1.5) as r:
+            data = json.loads(r.read().decode())
+            models = [m.get("name") for m in (data.get("models") or [])]
+            return {"running": True, "models": models, "activeModel": cfg["ollamaModel"]}
+    except Exception:
+        return {"running": False, "models": [], "activeModel": cfg["ollamaModel"]}
+
+
+def ollama_call(system, messages, want_json=False):
+    cfg = ai_settings()
+    url = cfg["ollamaUrl"] + "/api/chat"
+    msgs = []
+    if system:
+        msgs.append({"role": "system", "content": system})
+    for m in messages:
+        role = "assistant" if m.get("role") == "model" else "user"
+        msg = {"role": role, "content": m.get("text") or ""}
+        imgs = [im["data"] for im in (m.get("images") or []) if im.get("data")]
+        if imgs:
+            msg["images"] = imgs
+        msgs.append(msg)
+    body = {
+        "model": cfg["ollamaModel"],
+        "messages": msgs,
+        "stream": False,
+        "options": {"temperature": 0.35, "num_ctx": 8192},
+    }
+    if want_json:
+        body["format"] = "json"
+    res = http_json(url, body, {}, timeout=300)
+    text = (res.get("message") or {}).get("content") or ""
+    return {"text": text, "sources": [], "engine": f"ollama:{cfg['ollamaModel']}"}
 
 
 def http_json(url, body, headers, timeout=180):
@@ -110,8 +149,10 @@ def http_json(url, body, headers, timeout=180):
 def ai_call(system, messages, search=False, want_json=False):
     """messages: [{role: 'user'|'model', text: str, images: [{mime, data(base64)}]}]"""
     cfg = ai_settings()
+    if cfg["provider"] == "ollama" or (not cfg["key"] and cfg["provider"] != "local"):
+        return ollama_call(system, messages, want_json=want_json)
     if not cfg["key"]:
-        raise AIError("Не задан ключ ИИ. Открой «Настройки» и вставь API-ключ.")
+        raise AIError("Не задан ключ ИИ. Открой «Настройки» и выбери Ollama или вставь API-ключ.")
     if cfg["provider"] == "gemini":
         contents = []
         for m in messages:
@@ -233,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             return self._send(200, kv_get_all())
         if path == "/api/health":
-            return self._send(200, {"ok": True, "gpp": bool(shutil.which("g++")), "python": sys.version.split()[0]})
+            return self._send(200, {"ok": True, "gpp": bool(shutil.which("g++")), "python": sys.version.split()[0], "ollama": ollama_status()})
         if path == "/" or not Path(path).suffix:
             path = "/index.html"
         f = (APP / path.lstrip("/")).resolve()

@@ -30,6 +30,12 @@ set -euo pipefail
 APP_DIR="$HOME/.local/share/razbor-ege"
 URL="http://127.0.0.1:8765"
 
+# Поднимаем локальный Ollama, если установлен
+OLLAMA_BIN="$(command -v ollama 2>/dev/null || echo "$HOME/.local/bin/ollama")"
+if [ -x "$OLLAMA_BIN" ] && ! curl -sf http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+  nohup "$OLLAMA_BIN" serve >"$HOME/.local/share/ollama/ollama.log" 2>&1 &
+fi
+
 if ! curl -sf "$URL/api/health" >/dev/null 2>&1; then
   nohup python3 "$APP_DIR/server.py" >"$APP_DIR/server.log" 2>&1 &
   for _ in $(seq 1 30); do

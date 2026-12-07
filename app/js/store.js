@@ -13,7 +13,7 @@ export async function loadState() {
 }
 
 const DEFAULTS = {
-  settings: { aiProvider: 'gemini', aiModel: 'gemini-flash-latest', aiKey: '', aiBaseUrl: '', runTimeout: 20, name: '', examDates: {} },
+  settings: { aiProvider: 'ollama', ollamaModel: 'gemma3:4b', ollamaUrl: 'http://127.0.0.1:11434', aiModel: 'gemini-flash-latest', aiKey: '', aiBaseUrl: '', runTimeout: 20, name: '', examDates: {} },
   progress: { math: {}, info: {}, rus: {} },
   chats: { math: [], info: [], rus: [] },
   mocks: [],

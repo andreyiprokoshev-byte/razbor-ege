@@ -1,7 +1,7 @@
 // ИИ-куратор: постоянный чат по каждому предмету, сохраняется в SQLite целиком.
 import { html, useState, useEffect, useRef, Md, compressImage } from './lib.js';
 import { useStore, update, uid } from './store.js';
-import { askCurator, hasApiKey } from './ai.js';
+import { askCurator, aiLabel } from './ai.js';
 
 const QUICK = {
   math: [
@@ -96,7 +96,7 @@ export function CuratorView({ subj, content, pendingPrompt, clearPending, onOpen
           <div class="small muted">Вся переписка сохраняется автоматически. Можно прикреплять фото задач и бланков.</div>
         </div>
         <div class="row">
-          <span class="badge ok">${hasApiKey() ? 'Облачный ИИ' : 'Локальный агент (без API)'}</span>
+          <span class="badge ok">${aiLabel()}</span>
           ${history.length > 0 && html`<button class="btn btn-sm btn-ghost" onClick=${clearChat}>Очистить</button>`}
         </div>
       </div>
