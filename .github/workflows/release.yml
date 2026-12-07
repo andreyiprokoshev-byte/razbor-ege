@@ -1,0 +1,62 @@
+name: Build & Attach Release Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            asset_name: razbor-ege-windows-x64.exe
+            sep: ';'
+            extra: '--noconsole'
+          - os: ubuntu-latest
+            asset_name: razbor-ege-linux-x64
+            sep: ':'
+            extra: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build standalone binary
+        shell: bash
+        run: |
+          pyinstaller --onefile ${{ matrix.extra }} \
+            --name "${{ matrix.asset_name }}" \
+            --add-data "app${{ matrix.sep }}app" \
+            --hidden-import server \
+            --hidden-import local_agent \
+            launcher.py
+      - name: Normalize artifact path
+        shell: bash
+        run: |
+          mkdir -p out
+          if [ -f "dist/${{ matrix.asset_name }}" ]; then
+            cp "dist/${{ matrix.asset_name }}" "out/${{ matrix.asset_name }}"
+          elif [ -f "dist/${{ matrix.asset_name }}.exe" ]; then
+            cp "dist/${{ matrix.asset_name }}.exe" "out/${{ matrix.asset_name }}"
+          fi
+          ls -lh out/
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          gh release upload "$TAG" "out/${{ matrix.asset_name }}" --clobber
